@@ -133,17 +133,59 @@ class CheckerMainLoopTestCase(TestCase):
         self.assertIn("pt4_hub-v5.6-sch9-release.bin", updater_runs[-1][-1])
         self.assertEqual([r[HUB.name] for r in reads[:4]], [reads[0][HUB.name]] * 4)
 
-    def test_other_plate_at_the_same_address_is_read_at_most_once(self):
-        for attached, other in ((FOUNDATION, EXPANSION), (EXPANSION, FOUNDATION)):
+    def test_other_plate_at_the_same_address_stops_being_read(self):
+        # Foundation is probed first, so it finds Expansion not yet identified
+        for attached, other, other_reads in (
+            (FOUNDATION, EXPANSION, 1),
+            (EXPANSION, FOUNDATION, 2),
+        ):
             with self.subTest(attached=attached.name):
                 self.setUp()
                 plate = self.bus.attach(attached, "22.0", 3)
 
                 reads, updater_runs = self.run_loops([plate] * 5)
 
-                self.assertLessEqual(reads[-1][other.name], 1)
+                self.assertEqual(reads[-1][other.name], other_reads)
                 self.assertEqual(reads[-1][attached.name], reads[0][attached.name])
                 self.assertEqual(updater_runs[-1], [])
+
+    def test_misread_part_name_does_not_hide_the_attached_plate(self):
+        # 0x2222 read as 0x1111 (one bit shift) builds the Foundation entry
+        plate = self.bus.attach(EXPANSION, "21.4", 3)
+        misreads = [FOUNDATION]
+
+        def firmware_device(device_enum):
+            if device_enum == FOUNDATION and misreads:
+                attached = self.bus.attached
+                self.bus.attached = self.bus.attach(misreads.pop(), "21.4", 3)
+                try:
+                    device = self.bus.firmware_device(device_enum)
+                finally:
+                    self.bus.attached = attached
+                return device
+            return self.bus.firmware_device(device_enum)
+
+        check.FirmwareDevice.side_effect = firmware_device
+
+        _, updater_runs = self.run_loops([plate] * 3)
+
+        self.assertEqual([len(u) for u in updater_runs], [1, 1, 1])
+        self.assertIn("pt4_expansion_plate-v22.0-sch3-release.bin", updater_runs[-1][0])
+        self.assertTrue(updater_runs[-1][0].endswith(" pt4_expansion_plate"))
+
+    def test_other_plate_entry_is_marked_again_after_a_missed_ping(self):
+        plate = self.bus.attach(FOUNDATION, "6.5", 3)
+        pings = Counter()
+
+        def i2c_addr_found(addr):
+            pings[addr] += 1
+            # loop 2: the Expansion entry's ping (the 4th at 0x04) is missed
+            return addr in self.bus.attached and pings[addr] != 4
+
+        with patch.object(check, "i2c_addr_found", i2c_addr_found):
+            reads, _ = self.run_loops([plate] * 6)
+
+        self.assertEqual([r[EXPANSION.name] for r in reads], [1, 1, 2, 2, 2, 2])
 
     def test_swapped_plate_is_checked_and_updated(self):
         foundation = self.bus.attach(FOUNDATION, "6.5", 3)
@@ -156,7 +198,7 @@ class CheckerMainLoopTestCase(TestCase):
         self.assertEqual([len(u) for u in updater_runs], [0, 0, 0, 1, 1, 1])
         self.assertIn("pt4_expansion_plate-v22.0-sch3-release.bin", updater_runs[-1][0])
         self.assertTrue(updater_runs[-1][0].endswith(" pt4_expansion_plate"))
-        self.assertEqual(reads[-1], reads[3])
+        self.assertEqual(reads[-1], reads[4])
 
     def test_plate_swapped_back_is_identified_again(self):
         foundation = self.bus.attach(FOUNDATION, "6.5", 3)

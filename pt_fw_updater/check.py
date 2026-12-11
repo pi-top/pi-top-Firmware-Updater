@@ -56,13 +56,19 @@ def check_and_update(device_enum, force=False):
 
     fw_device = fw_device_cache.get(device_enum.name)
     if fw_device_cache.get(device_enum.name) is None:
-        fw_device = FirmwareDevice(device_enum)
+        try:
+            fw_device = FirmwareDevice(device_enum)
+        except PTInvalidFirmwareDeviceException:
+            # Absent if another device was identified at this address
+            device_address = FirmwareDevice.device_info[device_enum]["i2c_addr"]
+            for other_enum, other_info in FirmwareDevice.device_info.items():
+                if (
+                    other_info["i2c_addr"] == device_address
+                    and other_enum.name in fw_device_cache
+                ):
+                    mark_checked(device_str)
+            raise
         fw_device_cache[device_str] = fw_device
-        # Only one device answers at an address
-        device_address = FirmwareDevice.device_info[device_enum]["i2c_addr"]
-        for other_enum, other_info in FirmwareDevice.device_info.items():
-            if other_enum != device_enum and other_info["i2c_addr"] == device_address:
-                mark_checked(other_enum.name)
 
     # Read before find_latest_firmware marks the files processed
     device_fw_object = FirmwareFileObject.from_device(fw_device)
