@@ -62,6 +62,7 @@ def check_and_update(device_enum, force=False):
         FirmwareFileObject.from_device(fw_device), fw_file_object
     ):
         logger.info(f"{device_str} firmware is up to date")
+        devices_notified_this_session.append(device_str)
         return
 
     run_firmware_updater(device_str, fw_file_object.path, force)
