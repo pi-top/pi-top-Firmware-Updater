@@ -32,8 +32,11 @@ class Plate:
 
 
 class FakeBus:
-    """Devices attached by I2C address. A FirmwareDevice reads whatever is
-    attached at its address; reads are counted per checker entry."""
+    """Devices attached by I2C address.
+
+    A FirmwareDevice reads whatever is attached at its address; reads
+    are counted per checker entry.
+    """
 
     def __init__(self):
         self.attached = {}
