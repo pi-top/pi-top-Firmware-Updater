@@ -28,6 +28,11 @@ def already_notified_this_session(device_str: str) -> bool:
     return device_str in devices_notified_this_session
 
 
+def mark_checked(device_str: str) -> None:
+    if device_str not in devices_notified_this_session:
+        devices_notified_this_session.append(device_str)
+
+
 def run_firmware_updater(
     device_str: str, path_to_fw_object: str, force: bool = False
 ) -> None:
@@ -35,7 +40,7 @@ def run_firmware_updater(
     command_str = f"{FW_UPDATER_BINARY} --path {path_to_fw_object} {'' if force else '--notify-user'} {device_str}"
     logger.info(f"Running command: {command_str}")
     run_command(command_str, timeout=None)
-    devices_notified_this_session.append(device_str)
+    mark_checked(device_str)
 
 
 def check_and_update(device_enum, force=False):
@@ -51,17 +56,33 @@ def check_and_update(device_enum, force=False):
 
     fw_device = fw_device_cache.get(device_enum.name)
     if fw_device_cache.get(device_enum.name) is None:
-        fw_device = FirmwareDevice(device_enum)
+        try:
+            fw_device = FirmwareDevice(device_enum)
+        except PTInvalidFirmwareDeviceException:
+            # Absent if another device was identified at this address
+            device_address = FirmwareDevice.device_info[device_enum]["i2c_addr"]
+            for other_enum, other_info in FirmwareDevice.device_info.items():
+                if (
+                    other_info["i2c_addr"] == device_address
+                    and other_enum.name in fw_device_cache
+                ):
+                    mark_checked(device_str)
+            raise
         fw_device_cache[device_str] = fw_device
 
+    # Read before find_latest_firmware marks the files processed
+    device_fw_object = FirmwareFileObject.from_device(fw_device)
     fw_file_object = find_latest_firmware(path_to_fw_folder, fw_device)
     if not is_valid_fw_object(fw_file_object):
+        logger.info(
+            f"No firmware file for {device_str} schematic {device_fw_object.schematic_version}"
+        )
+        mark_checked(device_str)
         return
 
-    if not force and not FirmwareFileObject.is_newer(
-        FirmwareFileObject.from_device(fw_device), fw_file_object
-    ):
+    if not force and not FirmwareFileObject.is_newer(device_fw_object, fw_file_object):
         logger.info(f"{device_str} firmware is up to date")
+        mark_checked(device_str)
         return
 
     run_firmware_updater(device_str, fw_file_object.path, force)
@@ -88,8 +109,7 @@ def main(force=False, loop_time=3) -> None:
                     processed_firmware_files[device_str] = list()
                 if device_str in devices_notified_this_session:
                     devices_notified_this_session.remove(device_str)
-                if device_str in fw_device_cache:
-                    processed_firmware_files[device_str] = list()
+                fw_device_cache.pop(device_str, None)
 
         if force:
             break
